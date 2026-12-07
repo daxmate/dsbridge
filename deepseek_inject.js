@@ -735,6 +735,7 @@ function refreshMailTab() {
 function mailErrorText(r) {
   var msg = (r.error && r.error.message) ? r.error.message : String(r.error);
   if ((r.error && r.error.name === 'AbortError') || /abort/i.test(msg) || /timeout/i.test(msg)) return '请求超时，请点刷新重试';
+  if (/mail-no-permission/.test(msg)) return '缺少“邮件”自动化权限：请在 系统设置 → 隐私与安全性 → 自动化 中允许 node 控制“邮件”，然后点重试';
   if (/mail-not-ready/.test(msg)) return 'Mail 未能就绪，请点重试';
   if (/invalid mailbox/.test(msg)) return '邮箱标识无效';
   return msg;

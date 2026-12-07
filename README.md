@@ -115,6 +115,15 @@ launchctl bootout gui/$(id -u)/com.dax.dsbridge        # 停止
 - **正文直取**：取某封正文改为按 id 直取（`whose id`，与邮件在邮箱中的位置无关，大邮箱同样约 0.5–0.7s），不再逐条扫描；取正文失败时提示会带出桥返回的具体原因（而非只报「取邮件正文失败」）
 - **主题自适应**：注入 UI（工具/邮件按钮 + 「选择邮件」弹窗）跟随 DeepSeek 页面主题（浅/深）自动切换（页面切主题时实时跟随）
 
+### 邮件权限（macOS 自动化）
+
+dsbridge 通过 `osascript` 驱动本机 Apple Mail，需要 macOS「自动化」授权：
+
+- **症状**：点邮件按钮一直转圈或只显示旧缓存；`bridge.log` 出现 `-1743` /「未获得授权将Apple事件发送给Mail」。旧版会盲等约 45 秒后才报 `mail-not-ready`，现在会立即返回 `mail-no-permission`，界面直接提示授权路径。
+- **授权路径**：系统设置 → 隐私与安全性 → 自动化 → 找到运行本地桥的 `node`，勾选其下的「邮件」。
+- **用脚本触发**：`bash scripts/request-mail-permission.sh`（默认请求 `http://127.0.0.1:8786`，可用 `DSBRIDGE_HTTP` 覆盖），会打印接口状态与授权步骤；首次触发时系统弹授权框，点「允许」。
+- **升级 node 后需重新授权**：Homebrew 升级 node 会更换二进制路径（如 `/opt/homebrew/Cellar/node/<版本>/bin/node`），TCC 按二进制路径记录授权，旧授权随之失效——升级后重跑上面的脚本并重新允许即可。
+
 ### 邮件接口（bridge.js 新增，协议只增不改）
 
 | 接口 | 请求体 | 返回 |

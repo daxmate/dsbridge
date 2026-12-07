@@ -156,20 +156,34 @@ function isMailRunning() {
   });
 }
 
+// TCC 未授权 Apple Events 的特征（osascript 报 -1743）
+const MAIL_DENIED_PATTERN = /-1743|未获得授权|not authorized to send Apple events/i;
+
 // AppleScript 是否已就绪（running ≠ AppleScript 就绪）
+// 返回 { ok: true } / { ok: false, denied: true }（缺自动化权限）/ { ok: false }（其他失败）
 function mailReadyOnce() {
   return new Promise((resolve) => {
     execFile('osascript', [
       '-e', 'with timeout of 5 seconds',
       '-e', 'tell application "Mail" to count of accounts',
       '-e', 'end timeout',
-    ], { timeout: 8000 }, (err, stdout) => {
-      resolve(!err && String(stdout).trim().length > 0);
+    ], { timeout: 8000 }, (err, stdout, stderr) => {
+      if (!err && String(stdout).trim().length > 0) return resolve({ ok: true });
+      // 失败详情在 stderr：osascript 把 AppleScript 错误写在那里
+      const detail = String(stderr || '') + '\n' + (err ? String(err.message || '') : '');
+      if (MAIL_DENIED_PATTERN.test(detail)) return resolve({ ok: false, denied: true });
+      resolve({ ok: false });
     });
   });
 }
 
+// 权限缺失提示（每条请求最多打一条，避免轮询/后台刷新刷屏）
+function logMailPermissionHint() {
+  console.error('[dsbridge] 缺少「邮件」自动化权限（Apple Events -1743）：请到 系统设置 → 隐私与安全性 → 自动化 中允许 node 控制邮件（勾选「邮件」），然后重试。');
+}
+
 // 确保 Mail 就绪：未运行则拉起，随后轮询直到 deadline
+// 缺自动化权限时立即返回 mail-no-permission，不再盲等满 deadline
 async function ensureMailReady(deadlineMs = MAIL_READY_DEADLINE_MS) {
   if (!(await isMailRunning())) {
     execFile('open', ['-a', 'Mail'], (err) => {
@@ -177,8 +191,14 @@ async function ensureMailReady(deadlineMs = MAIL_READY_DEADLINE_MS) {
     });
   }
   const deadline = Date.now() + deadlineMs;
+  let deniedLogged = false;
   while (true) {
-    if (await mailReadyOnce()) return { ok: true };
+    const probe = await mailReadyOnce();
+    if (probe.ok) return { ok: true };
+    if (probe.denied) {
+      if (!deniedLogged) { deniedLogged = true; logMailPermissionHint(); }
+      return { ok: false, error: 'mail-no-permission' };
+    }
     if (Date.now() >= deadline) return { ok: false, error: 'mail-not-ready' };
     await sleep(MAIL_READY_POLL_MS);
   }
