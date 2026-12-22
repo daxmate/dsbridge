@@ -30,6 +30,41 @@ const DATA_DIR = process.env.DSBRIDGE_DATA_DIR || path.join(__dirname, 'data');
 
 fs.mkdirSync(DATA_DIR, { recursive: true });
 
+// ========== node 升级自愈 ==========
+// Homebrew 升级 node 会替换/删除旧 Cellar 镜像；仍在跑的旧进程 TCC 授权身份失效
+// （osascript 读 Apple Mail 报 mail-not-ready）。检测到磁盘当前 node 镜像与启动快照不同
+// 就退出，由 launchd KeepAlive 用新镜像拉起，获得新的 TCC 身份。
+const NODE_WATCH_MS = (() => {
+  const n = Number(process.env.DSBRIDGE_NODE_WATCH_MS);
+  return Number.isFinite(n) && n > 0 ? n : 30000;
+})();
+
+// 当前 node 二进制的真实镜像路径（解析符号链接）；异常时退回 execPath
+function currentNodeImage() {
+  try { return fs.realpathSync(process.execPath); } catch { return process.execPath; }
+}
+
+// 测试缝：DSBRIDGE_NODE_SNAPSHOT 仅测试时覆盖初始快照；正常启动默认取自身 node 镜像
+const NODE_SNAPSHOT = process.env.DSBRIDGE_NODE_SNAPSHOT || currentNodeImage();
+let nodeUpgradeExiting = false;
+
+// 镜像是否已变化；任何异常一律当作未变化，避免误杀
+function checkNodeChanged() {
+  let now;
+  try { now = fs.realpathSync(process.execPath); } catch { return false; }
+  return now !== NODE_SNAPSHOT;
+}
+
+// 打印旧快照 → 新镜像并退出（给日志/响应留 ~200ms），交给 launchd 重启
+function exitForNodeUpgrade() {
+  if (nodeUpgradeExiting) return;
+  nodeUpgradeExiting = true;
+  let now;
+  try { now = fs.realpathSync(process.execPath); } catch { now = process.execPath; }
+  console.log(`[dsbridge] node 镜像变更：${NODE_SNAPSHOT} → ${now}，退出等待 launchd 用新镜像重启`);
+  setTimeout(() => process.exit(0), 200);
+}
+
 // 统一监听 127.0.0.1（IPv4）。HTTPS 下不再有混合内容问题，无需 localhost。
 const HOSTS = [HOST];
 
@@ -193,6 +228,10 @@ async function ensureMailReady(deadlineMs = MAIL_READY_DEADLINE_MS) {
   const deadline = Date.now() + deadlineMs;
   let deniedLogged = false;
   while (true) {
+    if (checkNodeChanged()) {
+      exitForNodeUpgrade();
+      return { ok: false, error: 'node-upgraded-restarting' };
+    }
     const probe = await mailReadyOnce();
     if (probe.ok) return { ok: true };
     if (probe.denied) {
@@ -521,6 +560,11 @@ function handleRequest(req, res) {
 }
 
 loadMailCache(); // 启动时载入落盘列表缓存（桥重启后仍热；坏文件静默降级）
+
+// 定时巡检 node 镜像变化：变了就退出让 launchd 用新镜像重启
+setInterval(() => {
+  if (checkNodeChanged()) exitForNodeUpgrade();
+}, NODE_WATCH_MS).unref();
 
 const server = http.createServer(handleRequest);
 const serverTls = https.createServer(TLS_OPTIONS, handleRequest);

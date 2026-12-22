@@ -151,6 +151,7 @@ dsbridge 通过 `osascript` 驱动本机 Apple Mail，需要 macOS「自动化�
 | `DSBRIDGE_HTTP_PORT` | `8786` | HTTP 备用端口 |
 | `DSBRIDGE_DATA_DIR` | `./data` | 数据目录 |
 | `DSBRIDGE_HOST` | `127.0.0.1` | 监听地址 |
+| `DSBRIDGE_NODE_WATCH_MS` | `30000` | 巡检 node 镜像变化的间隔（ms；变化即退出让 launchd 用新镜像重启） |
 
 ## 技术要点
 
